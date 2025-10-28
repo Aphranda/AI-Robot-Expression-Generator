@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>点阵表情编辑器</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        .controls {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 20px;
+            align-items: center;
+        }
+        .control-group {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        input, select, button {
+            padding: 5px 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+        }
+        button {
+            background: #007bff;
+            color: white;
+            border: none;
+            cursor: pointer;
+        }
+        button:hover {
+            background: #0056b3;
+        }
+        #canvas-container {
+            overflow: auto;
+            border: 1px solid #ddd;
+            margin-bottom: 20px;
+            max-height: 600px;
+        }
+        #matrix-canvas {
+            background: white;
+            cursor: crosshair;
+        }
+        .output {
+            margin-top: 20px;
+        }
+        #code-output {
+            width: 100%;
+            height: 200px;
+            font-family: monospace;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            padding: 10px;
+            resize: vertical;
+        }
+        .cell {
+            border: 1px solid #e0e0e0;
+            transition: background-color 0.1s;
+        }
+        .cell.active {
+            background-color: #000;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>Web点阵表情编辑器</h1>
+        
+        <div class="controls">
+            <div class="control-group">
+                <label>行数:</label>
+                <input type="number" id="rows-input" min="4" max="240" value="16">
+            </div>
+            <div class="control-group">
+                <label>列数:</label>
+                <input type="number" id="cols-input" min="4" max="240" value="16">
+            </div>
+            <div class="control-group">
+                <label>格子大小:</label>
+                <input type="number" id="size-input" min="5" max="50" value="20">
+            </div>
+            <button onclick="applySettings()">应用设置</button>
+            <button onclick="clearMatrix()">清空</button>
+            <button onclick="randomMatrix()">随机</button>
+            <button onclick="invertMatrix()">反转</button>
+            
+            <div class="control-group">
+                <label>预设:</label>
+                <select id="preset-select">
+                    <option value="smile">笑脸</option>
+                    <option value="sad">哭脸</option>
+                    <option value="heart">爱心</option>
+                </select>
+                <button onclick="loadPreset()">加载预设</button>
+            </div>
+        </div>
+
+        <div id="canvas-container">
+            <canvas id="matrix-canvas"></canvas>
+        </div>
+
+        <div class="controls">
+            <button onclick="generateCode()">生成代码</button>
+            <button onclick="saveMatrix()">保存</button>
+            <button onclick="loadMatrix()">加载</button>
+        </div>
+
+        <div class="output">
+            <textarea id="code-output" readonly placeholder="生成的代码将显示在这里..."></textarea>
+        </div>
+    </div>
+
+    <script>
+        class DotMatrixEditor {
+            constructor() {
+                this.rows = 16;
+                this.cols = 16;
+                this.cellSize = 20;
+                this.matrix = [];
+                this.dragging = false;
+                this.canvas = document.getElementById('matrix-canvas');
+                this.ctx = this.canvas.getContext('2d');
+                
+                this.presets = {
+                    smile: this.createSmileMatrix(),
+                    sad: this.createSadMatrix(),
+                    heart: this.createHeartMatrix()
+                };
+                
+                this.initMatrix();
+                this.setupEventListeners();
+                this.drawGrid();
+            }
+            
+            initMatrix() {
+                this.matrix = Array(this.rows).fill().map(() => Array(this.cols).fill(0));
+            }
+            
+            setupEventListeners() {
+                this.canvas.addEventListener('mousedown', (e) => this.onMouseDown(e));
+                this.canvas.addEventListener('mousemove', (e) => this.onMouseMove(e));
+                this.canvas.addEventListener('mouseup', () => this.onMouseUp());
+                
+                // 触摸设备支持
+                this.canvas.addEventListener('touchstart', (e) => this.onTouchStart(e));
+                this.canvas.addEventListener('touchmove', (e) => this.onTouchMove(e));
+                this.canvas.addEventListener('touchend', () => this.onTouchEnd());
+            }
+            
+            getCellFromEvent(e) {
+                const rect = this.canvas.getBoundingClientRect();
+                const x = (e.clientX || e.touches[0].clientX) - rect.left;
+                const y = (e.clientY || e.touches[0].clientY) - rect.top;
+                
+                const col = Math.floor(x / this.cellSize);
+                const row = Math.floor(y / this.cellSize);
+                
+                if (row >= 0 && row < this.rows && col >= 0 && col < this.cols) {
+                    return { row, col };
+                }
+                return null;
+            }
+            
+            onMouseDown(e) {
+                const cell = this.getCellFromEvent(e);
+                if (cell) {
+                    this.dragging = true;
+                    this.toggleCell(cell.row, cell.col);
+                }
+            }
+            
+            onMouseMove(e) {
+                if (this.dragging) {
+                    const cell = this.getCellFromEvent(e);
+                    if (cell) {
+                        this.matrix[cell.row][cell.col] = 1;
+                        this.drawGrid();
+                    }
+                }
+            }
+            
+            onMouseUp() {
+                this.dragging = false;
+            }
+            
+            onTouchStart(e) {
+                e.preventDefault();
+                this.onMouseDown(e);
+            }
+            
+            onTouchMove(e) {
+                e.preventDefault();
+                this.onMouseMove(e);
+            }
+            
+            onTouchEnd() {
+                this.onMouseUp();
+            }
+            
+            toggleCell(row, col) {
+                this.matrix[row][col] = 1 - this.matrix[row][col];
+                this.drawGrid();
+            }
+            
+            drawGrid() {
+                // 调整画布大小
+                this.canvas.width = this.cols * this.cellSize;
+                this.canvas.height = this.rows * this.cellSize;
+                
+                this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+                
+                for (let row = 0; row < this.rows; row++) {
+                    for (let col = 0; col < this.cols; col++) {
+                        const x = col * this.cellSize;
+                        const y = row * this.cellSize;
+                        
+                        // 绘制格子
+                        this.ctx.fillStyle = this.matrix[row][col] ? '#000' : '#fff';
+                        this.ctx.fillRect(x, y, this.cellSize, this.cellSize);
+                        
+                        // 绘制边框
+                        this.ctx.strokeStyle = '#e0e0e0';
+                        this.ctx.strokeRect(x, y, this.cellSize, this.cellSize);
+                    }
+                }
+            }
+            
+            clearMatrix() {
+                this.initMatrix();
+                this.drawGrid();
+            }
+            
+            randomMatrix() {
+                for (let row = 0; row < this.rows; row++) {
+                    for (let col = 0; col < this.cols; col++) {
+                        this.matrix[row][col] = Math.random() > 0.5 ? 1 : 0;
+                    }
+                }
+                this.drawGrid();
+            }
+            
+            invertMatrix() {
+                for (let row = 0; row < this.rows; row++) {
+                    for (let col = 0; col < this.cols; col++) {
+                        this.matrix[row][col] = 1 - this.matrix[row][col];
+                    }
+                }
+                this.drawGrid();
+            }
+            
+            createSmileMatrix() {
+                return [
+                    [0,0,0,0,0,0,0,0],
+                    [0,1,1,0,0,1,1,0],
+                    [0,1,1,0,0,1,1,0],
+                    [0,0,0,0,0,0,0,0],
+                    [0,0,0,0,0,0,0,0],
+                    [0,1,0,0,0,0,1,0],
+                    [0,0,1,1,1,1,0,0],
+                    [0,0,0,0,0,0,0,0]
+                ];
+            }
+            
+            createSadMatrix() {
+                return [
+                    [0,0,0,0,0,0,0,0],
+                    [0,1,1,0,0,1,1,0],
+                    [0,1,1,0,0,1,1,0],
+                    [0,0,0,0,0,0,0,0],
+                    [0,0,0,0,0,0,0,0],
+                    [0,0,1,1,1,1,0,0],
+                    [0,1,0,0,0,0,1,0],
+                    [0,0,0,0,0,0,0,0]
+                ];
+            }
+            
+            createHeartMatrix() {
+                return [
+                    [0,0,0,0,0,0,0,0],
+                    [0,0,1,1,1,1,0,0],
+                    [0,1,1,1,1,1,1,0],
+                    [0,1,1,1,1,1,1,0],
+                    [0,0,1,1,1,1,0,0],
+                    [0,0,0,1,1,0,0,0],
+                    [0,0,0,0,0,0,0,0],
+                    [0,0,0,0,0,0,0,0]
+                ];
+            }
+            
+            loadPreset(presetName) {
+                const preset = this.presets[presetName];
+                if (preset) {
+                    this.rows = preset.length;
+                    this.cols = preset[0].length;
+                    this.matrix = preset.map(row => [...row]);
+                    
+                    document.getElementById('rows-input').value = this.rows;
+                    document.getElementById('cols-input').value = this.cols;
+                    
+                    this.drawGrid();
+                }
+            }
+            
+            generateCode() {
+                // Python格式
+                let pythonCode = "matrix = [\\n";
+                for (let row of this.matrix) {
+                    pythonCode += `    ${JSON.stringify(row)},\\n`;
+                }
+                pythonCode += "]";
+                
+                // JavaScript格式
+                let jsCode = "const matrix = [\\n";
+                for (let row of this.matrix) {
+                    jsCode += `    ${JSON.stringify(row)},\\n`;
+                }
+                jsCode += "];";
+                
+                // Arduino格式
+                let arduinoCode = `byte matrix[${this.rows}][${this.cols}] = {\\n`;
+                for (let row of this.matrix) {
+                    arduinoCode += `    {${row.join(', ')}},\\n`;
+                }
+                arduinoCode += "};";
+                
+                return `# Python 格式\\n${pythonCode}\\n\\n# JavaScript 格式\\n${jsCode}\\n\\n# Arduino C++ 格式\\n${arduinoCode}`;
+            }
+            
+            saveMatrix() {
+                const data = {
+                    rows: this.rows,
+                    cols: this.cols,
+                    matrix: this.matrix
+                };
+                
+                const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = 'dot_matrix.json';
+                a.click();
+                
+                URL.revokeObjectURL(url);
+            }
+            
+            async loadMatrix(file) {
+                return new Promise((resolve, reject) => {
+                    const reader = new FileReader();
+                    reader.onload = (e) => {
+                        try {
+                            const data = JSON.parse(e.target.result);
+                            this.rows = data.rows;
+                            this.cols = data.cols;
+                            this.matrix = data.matrix;
+                            
+                            document.getElementById('rows-input').value = this.rows;
+                            document.getElementById('cols-input').value = this.cols;
+                            
+                            this.drawGrid();
+                            resolve();
+                        } catch (error) {
+                            reject(error);
+                        }
+                    };
+                    reader.readAsText(file);
+                });
+            }
+        }
+
+        // 全局编辑器实例
+        let editor;
+
+        // 初始化
+        window.onload = function() {
+            editor = new DotMatrixEditor();
+        };
+
+        // 全局函数
+        function applySettings() {
+            editor.rows = parseInt(document.getElementById('rows-input').value);
+            editor.cols = parseInt(document.getElementById('cols-input').value);
+            editor.cellSize = parseInt(document.getElementById('size-input').value);
+            editor.initMatrix();
+            editor.drawGrid();
+        }
+
+        function clearMatrix() {
+            editor.clearMatrix();
+        }
+
+        function randomMatrix() {
+            editor.randomMatrix();
+        }
+
+        function invertMatrix() {
+            editor.invertMatrix();
+        }
+
+        function loadPreset() {
+            const presetName = document.getElementById('preset-select').value;
+            editor.loadPreset(presetName);
+        }
+
+        function generateCode() {
+            const code = editor.generateCode();
+            document.getElementById('code-output').value = code;
+        }
+
+        function saveMatrix() {
+            editor.saveMatrix();
+        }
+
+        function loadMatrix() {
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.accept = '.json';
+            input.onchange = (e) => {
+                const file = e.target.files[0];
+                if (file) {
+                    editor.loadMatrix(file).catch(error => {
+                        alert('加载失败: ' + error.message);
+                    });
+                }
+            };
+            input.click();
+        }
+    </script>
+</body>
+</html>
